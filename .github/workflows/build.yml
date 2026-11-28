@@ -19,27 +19,53 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+
+      - name: Preparar a chave de assinatura
+        id: key
+        env:
+          KS: ${{ secrets.TVDE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/tvde.jks"
+            echo "assinada=sim" >> $GITHUB_OUTPUT
+            echo "Chave encontrada: a app vai ser assinada (versão final)."
+          else
+            echo "assinada=nao" >> $GITHUB_OUTPUT
+            echo "::warning::Sem a chave TVDE_KEYSTORE_B64 — a app sai em modo de teste e o Android vai avisar que é perigosa."
+          fi
+
       - name: Compilar
-        run: gradle assembleDebug
+        env:
+          TVDE_KS_FILE: ${{ steps.key.outputs.assinada == 'sim' && format('{0}/tvde.jks', runner.temp) || '' }}
+          TVDE_KS_PASS: ${{ secrets.TVDE_KEYSTORE_PASS }}
+        run: |
+          if [ "${{ steps.key.outputs.assinada }}" = "sim" ]; then
+            gradle assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk TVDE-Contas.apk
+          else
+            gradle assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk TVDE-Contas.apk
+          fi
+
       - name: Ver o conteúdo do APK
         run: |
-          APK=app/build/outputs/apk/debug/app-debug.apk
           BT=$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)
-          unzip -l $APK
-          $BT/aapt2 dump badging $APK | head -8
-          $BT/aapt2 dump permissions $APK
-          $BT/apksigner verify --print-certs $APK | head -4
-          sha256sum $APK
+          $BT/aapt2 dump badging TVDE-Contas.apk | head -8
+          $BT/aapt2 dump permissions TVDE-Contas.apk
+          $BT/apksigner verify --print-certs TVDE-Contas.apk | head -6
+          unzip -l TVDE-Contas.apk | tail -1
+          sha256sum TVDE-Contas.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: TVDE-Contas-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: TVDE-Contas.apk
+
       - name: Publicar em Releases (para descarregar no telemóvel)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk TVDE-Contas.apk
           gh release delete apk-mais-recente -y --cleanup-tag || true
           gh release create apk-mais-recente TVDE-Contas.apk \
             -t "TVDE Contas — versão mais recente" \
-            -n "Toque em TVDE-Contas.apk para descarregar e instalar. Compilado de ${GITHUB_SHA::7}."
+            -n "Toque em TVDE-Contas.apk para descarregar e instalar. Compilado de ${GITHUB_SHA::7} · assinada: ${{ steps.key.outputs.assinada }}."
