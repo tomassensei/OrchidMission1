@@ -34,12 +34,12 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setTextZoom(100);
         web.setWebViewClient(new WebViewClient());
-        web.setBackgroundColor(0xFF0B1A12);
+        web.setBackgroundColor(0xFF2F465C);
         web.addJavascriptInterface(new Bridge(), "Android");
         web.loadUrl("file:///android_asset/index.html");
         setContentView(web);
-        getWindow().setStatusBarColor(0xFF0B1F15);
-        getWindow().setNavigationBarColor(0xFF0B1F15);
+        getWindow().setStatusBarColor(0xFF101A24);
+        getWindow().setNavigationBarColor(0xFF132030);
         tts = new TextToSpeech(this, st -> {
             if (st == TextToSpeech.SUCCESS) { tts.setLanguage(new Locale("pt", "PT")); ttsReady = true; }
         });

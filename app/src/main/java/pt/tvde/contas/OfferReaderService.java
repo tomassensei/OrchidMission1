@@ -447,25 +447,26 @@ public class OfferReaderService extends AccessibilityService {
             double ek = o.perKm(), eh = o.perHour(), lucro = o.value - o.totalKm() * ck;
             boolean gk = ek >= mk, gh = eh >= mh;
 
-            int green = Color.parseColor("#4ADE80"), red = Color.parseColor("#FF7A7A"), white = Color.WHITE;
+            int green = Color.parseColor("#3DD68C"), red = Color.parseColor("#FF7F86"), white = Color.WHITE;
+            int grey = Color.parseColor("#CFD2CE"), brand = Color.parseColor("#D64A1F");
 
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
             int p = dp(12);
             box.setPadding(p, dp(10), p, dp(10));
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#F00B1F15"));
+            bg.setColor(Color.parseColor("#F2182634"));
             bg.setCornerRadius(dp(16));
-            bg.setStroke(dp(2), hasMin ? (gk && gh ? green : (gk || gh ? Color.parseColor("#FACC15") : red)) : Color.GRAY);
+            bg.setStroke(dp(2), hasMin ? (gk && gh ? green : (gk || gh ? Color.parseColor("#F5C518") : red)) : Color.parseColor("#2F465C"));
             box.setBackground(bg);
 
             if (o.airport) {
                 String today = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new java.util.Date());
                 int n = today.equals(Prefs.s(this, "airDay")) ? (int) Prefs.f(this, "air" + o.platform, 0f) : 0;
                 box.addView(banner(n >= 2 ? "✈ " + (n + 1) + ".ª VIAGEM DO AEROPORTO HOJE · TEM DE PAGAR O ACESSO"
-                        : "✈ Aeroporto · já fez " + n + " hoje na " + o.platform + " (2 grátis)", "#F59E0B", Color.BLACK));
+                        : "✈ Aeroporto · já fez " + n + " hoje na " + o.platform + " (2 grátis)", "#F5C518", Color.parseColor("#1B1400")));
             }
-            box.addView(line(o.platform.toUpperCase() + " · " + eu(o.value), 13, Color.parseColor("#B7D7C3"), false));
+            box.addView(line(o.platform.toUpperCase() + " · " + eu(o.value), 13, brand, true));
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -476,10 +477,10 @@ public class OfferReaderService extends AccessibilityService {
             String det = (o.pickupKm > 0 || o.pickupMin > 0
                     ? "Recolha " + fmt0(o.pickupMin) + " min · " + fmt1(o.pickupKm) + " km   " : "")
                     + "Viagem " + fmt0(o.tripMin) + " min · " + fmt1(o.tripKm) + " km";
-            box.addView(line(det, 12, Color.parseColor("#B7D7C3"), false));
+            box.addView(line(det, 12, grey, false));
             if (ck > 0) box.addView(line("Lucro " + (lucro >= 0 ? "+" : "−") + eu(Math.abs(lucro)), 16, lucro >= 0 ? green : red, true));
             if (!hasMin) box.addView(line("Abra a TVDE Contas uma vez para carregar os seus mínimos.", 12, white, false));
-            if (o.stops > 0) box.addView(banner("⚠ Atenção: viagem com " + o.stops + (o.stops == 1 ? " paragem" : " paragens"), "#F05252", Color.WHITE));
+            if (o.stops > 0) box.addView(banner("⚠ Atenção: viagem com " + o.stops + (o.stops == 1 ? " paragem" : " paragens"), "#F2545B", Color.WHITE));
             if (!o.pickupAddr.isEmpty()) box.addView(zoneLine("RECOLHA", o.pickupAddr, zr));
             if (!o.destAddr.isEmpty()) box.addView(zoneLine("DESTINO", o.destAddr, zd));
 
@@ -525,8 +526,8 @@ public class OfferReaderService extends AccessibilityService {
     private TextView zoneLine(String what, String addr, Zones.Hit z) {
         String lvl = z == null ? "" : "p".equals(z.level) ? "  🔴 " : "a".equals(z.level) ? "  🟠 " : "  🟢 ";
         TextView t = line(what + " · " + addr + (z == null ? "" : lvl + z.name), 12,
-                z == null ? Color.parseColor("#B7D7C3") : "p".equals(z.level) ? Color.parseColor("#FF7A7A")
-                        : "a".equals(z.level) ? Color.parseColor("#FBBF24") : Color.parseColor("#4ADE80"), z != null);
+                z == null ? Color.parseColor("#CFD2CE") : "p".equals(z.level) ? Color.parseColor("#FF7F86")
+                        : "a".equals(z.level) ? Color.parseColor("#F5C518") : Color.parseColor("#3DD68C"), z != null);
         t.setMaxLines(2);
         return t;
     }
@@ -553,8 +554,8 @@ public class OfferReaderService extends AccessibilityService {
             b.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * 0.24f);
             GradientDrawable g = new GradientDrawable();
             g.setShape(GradientDrawable.OVAL);
-            g.setColor(Color.parseColor("#10B981"));
-            g.setStroke(dp(3), Color.parseColor("#0B1F15"));
+            g.setColor(Color.parseColor("#D64A1F"));
+            g.setStroke(dp(3), Color.parseColor("#101A24"));
             b.setBackground(g);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(size, size,
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
