@@ -40,7 +40,7 @@ public class OfferReaderService extends AccessibilityService {
     private TextToSpeech tts;
     private boolean ttsReady;
     private View card;
-    private String lastSig = "";
+    private String lastSigUber = "", lastSigBolt = "";
     private long lastShown;
     private long lastScan;
     private final Runnable hide = this::hideCard;
@@ -66,14 +66,15 @@ public class OfferReaderService extends AccessibilityService {
     }
 
     static OfferReaderService instance;
-    private String pendingPkg;
+    private long pendUber, pendBolt;
+    private String lastSourcePkg = "", eventTextPkg = "";
     private AccessibilityNodeInfo lastSource;
     private String eventText = "";
     private long eventTextAt;
     private int retries;
     private long lastStateAt, lastShotAt;
-    private int sameCount;
-    private String prevText = "";
+    private int sameUber, sameBolt;
+    private String prevUber = "", prevBolt = "";
     private boolean shotBusy;
     private android.graphics.Rect offerBounds;   // janela da oferta flutuante (imagem), se houver
     private long hiddenAt;                         // última vez que a Uber mostrou um ecrã sem texto
@@ -100,35 +101,45 @@ public class OfferReaderService extends AccessibilityService {
         if (UBER.equals(pkg)) evUber++;
         else if (BOLT.equals(pkg)) evBolt++;
         else return;
+        long now = SystemClock.uptimeMillis();
         lastEventAt = System.currentTimeMillis();
-        pendingPkg = pkg;
+        // A Uber e a Bolt mandam sinais ao mesmo tempo (as duas abertas): marca as duas,
+        // senão a oferta de uma era procurada na janela da outra e perdia-se.
+        if (UBER.equals(pkg)) pendUber = now; else pendBolt = now;
         bubbleTick();
-        try { AccessibilityNodeInfo src = e.getSource(); if (src != null) lastSource = src; } catch (Exception ignored) { }
+        try {
+            AccessibilityNodeInfo src = e.getSource();
+            if (src != null) { lastSource = src; lastSourcePkg = pkg; }
+        } catch (Exception ignored) { }
         // o próprio sinal traz texto quando abre uma janela nova (ex.: a oferta flutuante)
         StringBuilder et = new StringBuilder();
         for (CharSequence c : e.getText()) if (c != null && c.length() > 0) et.append(c).append(" | ");
         if (e.getContentDescription() != null) et.append(e.getContentDescription()).append(" | ");
-        if (et.length() > 0) { eventText = et.toString(); eventTextAt = SystemClock.uptimeMillis(); }
+        if (et.length() > 0) { eventText = et.toString(); eventTextAt = now; eventTextPkg = pkg; }
         retries = 0;
-        long now = SystemClock.uptimeMillis();
-        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { lastStateAt = now; sameCount = 0; shotRetries = 0; }
+        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastStateAt = now; shotRetries = 0;
+            if (UBER.equals(pkg)) sameUber = 0; else sameBolt = 0;
+        }
         h.removeCallbacks(scan);
         // lê 250 ms depois do último movimento no ecrã; se o ecrã não parar de mexer, lê no máximo 1 vez por segundo.
         // Se o texto não muda (ex.: só o mapa a mexer), passa a ler de 3 em 3 segundos para poupar bateria.
-        long gap = sameCount > 3 ? 3000 : 1000;
+        long gap = (UBER.equals(pkg) ? sameUber : sameBolt) > 3 ? 3000 : 1000;
         if (now - lastScan > gap) scanNow();
         else h.postDelayed(scan, Math.max(250, gap - (now - lastScan)));
     }
 
     private void scanNow() {
-        try { scanNowInner(); } catch (Throwable t) { logError("leitura", t); }
+        try {
+            lastScan = SystemClock.uptimeMillis();
+            long fresh = lastScan - 6000;
+            if (pendUber > fresh) scanPkg(UBER);
+            if (pendBolt > fresh) scanPkg(BOLT);
+        } catch (Throwable t) { logError("leitura", t); }
     }
 
-    private void scanNowInner() {
-        String pkg = pendingPkg;
-        if (pkg == null) return;
-        lastScan = SystemClock.uptimeMillis();
-
+    private void scanPkg(String pkg) {
+        boolean isUber = UBER.equals(pkg);
         StringBuilder sb = new StringBuilder();
         int nWin = 0;
         java.util.List<AccessibilityNodeInfo> roots = new java.util.ArrayList<>();
@@ -155,7 +166,7 @@ public class OfferReaderService extends AccessibilityService {
         // então sobe a partir do elemento que mandou o sinal até ao topo e lê esse cartão.
         // Só aceita elementos da Uber/Bolt — nunca lê outras apps.
         String how = "janelas " + nWin;
-        if (lastSource != null) {
+        if (lastSource != null && pkg.equals(lastSourcePkg)) {
             try {
                 AccessibilityNodeInfo top = lastSource;
                 for (int i = 0; i < 60; i++) {
@@ -174,7 +185,8 @@ public class OfferReaderService extends AccessibilityService {
                 }
             } catch (Exception ignored) { }
         }
-        if (sb.length() == 0 && !eventText.isEmpty() && SystemClock.uptimeMillis() - eventTextAt < 3000) {
+        if (sb.length() == 0 && !eventText.isEmpty() && pkg.equals(eventTextPkg)
+                && SystemClock.uptimeMillis() - eventTextAt < 3000) {
             sb.append(eventText);
             how = "texto do sinal";
         }
@@ -185,8 +197,10 @@ public class OfferReaderService extends AccessibilityService {
             return;
         }
         String text = sb.toString();
-        String plat = UBER.equals(pkg) ? "Uber" : "Bolt";
-        if (text.equals(prevText)) sameCount++; else { sameCount = 0; prevText = text; }
+        String plat = isUber ? "Uber" : "Bolt";
+        String prev = isUber ? prevUber : prevBolt;
+        if (text.equals(prev)) { if (isUber) sameUber++; else sameBolt++; }
+        else { if (isUber) { sameUber = 0; prevUber = text; } else { sameBolt = 0; prevBolt = text; } }
         if (text.isEmpty() && !rootInfo.isEmpty()) how += " (" + rootInfo + ")";
         OfferParser.Offer o = handleText(plat, how, text);
         // A Uber esconde o texto do cartão da oferta: lê a imagem do ecrã quando
@@ -206,8 +220,10 @@ public class OfferReaderService extends AccessibilityService {
 
         String sig = o.signature();
         long t = System.currentTimeMillis();
-        if (sig.equals(lastSig) && t - lastShown < 45_000) return o;  // mesma oferta, já mostrada
-        lastSig = sig;
+        boolean isUber = "Uber".equals(plat);
+        String prevSig = isUber ? lastSigUber : lastSigBolt;
+        if (sig.equals(prevSig) && t - lastShown < 45_000) return o;  // mesma oferta, já mostrada
+        if (isUber) lastSigUber = sig; else lastSigBolt = sig;
         lastShown = t;
         Prefs.put(this, "lastOffer", o.toJson(t));
         // histórico para o ecrã Viagens (últimas 300)
@@ -228,7 +244,7 @@ public class OfferReaderService extends AccessibilityService {
                     Zones.Hit pr = Zones.byPolygons(zs, Zones.geocode(o.pickupAddr));
                     Zones.Hit pd = Zones.byPolygons(zs, Zones.geocode(o.destAddr));
                     Zones.Hit fr = worse(zr, pr), fd = worse(zd, pd);
-                    if (fr != zr || fd != zd) h.post(() -> { if (mySig.equals(lastSig) && card != null) showCard(o, fr, fd, false); });
+                    if (fr != zr || fd != zd) h.post(() -> { if (mySig.equals(isUber ? lastSigUber : lastSigBolt) && card != null) showCard(o, fr, fd, false); });
                 });
             }
         }
