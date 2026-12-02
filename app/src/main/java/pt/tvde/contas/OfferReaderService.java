@@ -77,8 +77,9 @@ public class OfferReaderService extends AccessibilityService {
     private boolean shotBusy;
     private android.graphics.Rect offerBounds;   // janela da oferta flutuante (imagem), se houver
     private long hiddenAt;                         // última vez que a Uber mostrou um ecrã sem texto
-    private int ocrMisses;
+    private int ocrMisses, shotFails, shotTries, shotRetries;
     private String ocrPlat = "Uber";
+    private final Runnable retryShot = () -> ocrScreen(ocrPlat);
     private final Runnable reOcr = () -> { if (SystemClock.uptimeMillis() - hiddenAt < 30_000 && ocrMisses < 3) ocrScreen(ocrPlat); };
     private com.google.mlkit.vision.text.TextRecognizer ocr;
     private final java.util.ArrayDeque<String> offerDiag = new java.util.ArrayDeque<>();
@@ -110,7 +111,7 @@ public class OfferReaderService extends AccessibilityService {
         if (et.length() > 0) { eventText = et.toString(); eventTextAt = SystemClock.uptimeMillis(); }
         retries = 0;
         long now = SystemClock.uptimeMillis();
-        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { lastStateAt = now; sameCount = 0; }
+        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { lastStateAt = now; sameCount = 0; shotRetries = 0; }
         h.removeCallbacks(scan);
         // lê 250 ms depois do último movimento no ecrã; se o ecrã não parar de mexer, lê no máximo 1 vez por segundo.
         // Se o texto não muda (ex.: só o mapa a mexer), passa a ler de 3 em 3 segundos para poupar bateria.
@@ -190,7 +191,7 @@ public class OfferReaderService extends AccessibilityService {
         OfferParser.Offer o = handleText(plat, how, text);
         // A Uber esconde o texto do cartão da oferta: lê a imagem do ecrã quando
         // a leitura vem vazia, ou quando uma janela acabou de abrir e não se reconheceu oferta.
-        boolean justOpened = SystemClock.uptimeMillis() - lastStateAt < 2500;
+        boolean justOpened = SystemClock.uptimeMillis() - lastStateAt < 4000;
         if (text.isEmpty()) { hiddenAt = SystemClock.uptimeMillis(); ocrMisses = 0; offerBounds = imgBounds; }
         if (o == null && (text.isEmpty() || justOpened)) ocrScreen(plat);
     }
@@ -231,7 +232,7 @@ public class OfferReaderService extends AccessibilityService {
                 });
             }
         }
-        if (Prefs.b(this, "prints", false)) h.postDelayed(this::savePrint, 700);
+        if (Prefs.b(this, "prints", false)) h.postDelayed(this::savePrint, 1800);
         return o;
     }
 
@@ -243,6 +244,9 @@ public class OfferReaderService extends AccessibilityService {
     /** Guarda um print da oferta em Fotos › TVDEContas (opção da Config). */
     private void savePrint() {
         if (android.os.Build.VERSION.SDK_INT < 30) return;
+        // não roubar a vez à leitura da oferta (o Android só deixa ~1 imagem por segundo)
+        if (shotBusy || SystemClock.uptimeMillis() - lastShotAt < 2000) { h.postDelayed(this::savePrint, 1500); return; }
+        lastShotAt = SystemClock.uptimeMillis();
         try {
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult r) {
@@ -289,9 +293,11 @@ public class OfferReaderService extends AccessibilityService {
     private void ocrScreen(String plat) {
         if (android.os.Build.VERSION.SDK_INT < 30 || shotBusy) return;
         long now = SystemClock.uptimeMillis();
-        if (now - lastShotAt < 1500) return;
+        if (now - lastShotAt < 1100) return;
         lastShotAt = now;
         shotBusy = true;
+        shotTries++;
+        h.removeCallbacks(retryShot);
         ocrPlat = plat;
         h.removeCallbacks(reOcr);
         try {
@@ -338,6 +344,7 @@ public class OfferReaderService extends AccessibilityService {
                                 catch (Throwable t) { logError("imagem", t); }
                                 // a Uber passa à oferta seguinte sem avisar: enquanto houver oferta
                                 // em imagem no ecrã, volta a ler de 2,5 em 2,5 s (pára após 3 leituras sem oferta ou 30 s)
+                                shotRetries = 0;
                                 if (got == null) ocrMisses++; else ocrMisses = 0;
                                 h.removeCallbacks(reOcr);
                                 h.postDelayed(reOcr, 2500);
@@ -347,7 +354,16 @@ public class OfferReaderService extends AccessibilityService {
                 }
                 @Override public void onFailure(int code) {
                     shotBusy = false;
-                    recordDiag(plat, "imagem do ecrã recusada (código " + code + ")", "", null);
+                    shotFails++;
+                    String why = code == 1 ? "erro interno" : code == 2 ? "sem permissão"
+                            : code == 3 ? "pedidos muito seguidos" : code == 4 ? "ecrã inválido"
+                            : code == 5 ? "janela protegida" : "código " + code;
+                    recordDiag(plat, "imagem do ecrã recusada (" + why + ")", "", null);
+                    if (shotRetries < 3) {   // tenta outra vez: a oferta ainda está no ecrã
+                        shotRetries++;
+                        lastShotAt = 0;
+                        h.postDelayed(retryShot, 1200);
+                    }
                 }
             });
         } catch (Throwable ex) { shotBusy = false; logError("imagem do ecrã", ex); }
@@ -382,6 +398,7 @@ public class OfferReaderService extends AccessibilityService {
         String hhmm = new java.text.SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new java.util.Date());
         String head = "Ligado desde " + new java.text.SimpleDateFormat("dd/MM HH:mm", Locale.ROOT).format(new java.util.Date(connectedAt))
                 + " · eventos Uber " + evUber + " · Bolt " + evBolt
+                + " · imagens " + shotTries + " (recusadas " + shotFails + ")"
                 + " · Android " + android.os.Build.VERSION.RELEASE + " · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
         String clean = redact(text);
         String shortTxt = clean.length() > 3000 ? clean.substring(0, 3000) + "…" : clean;
